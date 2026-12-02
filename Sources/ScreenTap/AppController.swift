@@ -15,11 +15,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var records: [WindowRecord] = []
     private var selection = Selection()
     private var session: UInt64 = 0
-    private var visible = false
+    private var visible = false { didSet { tapState.setOpen(visible) } }
     private var loading = false
     private var pendingSteps = 0
     private var released = false
-    private var commitOnOptionRelease = false
     private var page = -1
     private var pageSize = 12
     private var columns = 4
@@ -27,6 +26,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var lastAccessibility: Bool?
     private var lastScreenRecording: Bool?
     private var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+    private let tapState = TapState()
+    // Only touched on the event-tap thread.
     private var consumedKeys: Set<Int64> = []
     private var consumedMouseUps: Set<CGEventType> = []
     private var workspaceTokens: [NSObjectProtocol] = []
@@ -41,7 +42,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = menuIcon()
         rebuildMenu()
-        hotkey.handle = { [weak self] type, event in self?.handle(type, event) ?? false }
+        hotkey.handle = { [weak self] type, event in self?.filter(type, event) ?? false }
         hotkey.disabled = { [weak self] in self?.dismiss() }
         thumbnails.onPressure = { [weak self] in
             self?.view?.status = L.text("메모리 압력으로 미리보기를 비웠습니다", "Previews cleared to relieve memory pressure")
@@ -118,7 +119,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             .applicationName: "ScreenTap", .applicationVersion: appVersion,
             .credits: NSAttributedString(string: L.text("창을 보고, 선택하고, 하던 일을 이어가세요.", "See your windows. Keep your flow."))])
     }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() { dismiss(); hotkey.stop(); NSApp.terminate(nil) }
     @objc private func reconnect() {
         hotkey.stop(); windows.stop(); lastAccessibility = nil
         showPermissions()
@@ -128,74 +129,101 @@ final class AppController: NSObject, NSApplicationDelegate {
         summon(step: 0)
     }
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        if type == .leftMouseUp || type == .rightMouseUp {
+    /// Runs on the event-tap thread: decides synchronously whether to swallow the
+    /// event and hands the actual work to the main thread. When the switcher is
+    /// closed, everything except ⌥Tab passes straight through.
+    private func filter(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        switch type {
+        case .leftMouseUp, .rightMouseUp:
             return consumedMouseUps.remove(type) != nil
-        }
-        if type == .leftMouseDown || type == .rightMouseDown {
-            guard visible else { return false }
+        case .leftMouseDown, .rightMouseDown:
+            guard tapState.claim() else { return false }
             consumedMouseUps.insert(type == .leftMouseDown ? .leftMouseUp : .rightMouseUp)
-            guard type == .leftMouseDown, let panel, let view,
-                  panel.frame.contains(NSEvent.mouseLocation) else {
-                dismiss(); return true
-            }
-            // Handle the click before modifier release, without waiting for AppKit
-            // to deliver mouseDown to a nonactivating panel's first responder.
-            let mouse = NSEvent.mouseLocation
-            let point = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
-            switch SwitcherHitTest.click(at: point, width: view.bounds.width, columns: columns,
-                                        count: view.records.count, offset: view.offset) {
-            case .select(let index): selection.select(index); commit()
-            case .cancel: dismiss()
-            }
+            DispatchQueue.main.async { [weak self] in self?.tapState.acknowledge(); self?.mouseDown(type) }
             return true
-        }
-        let key = event.getIntegerValueField(.keyboardEventKeycode)
-        let option = event.flags.contains(.maskAlternate)
-        if type == .flagsChanged {
-            if visible && commitOnOptionRelease && !option {
-                if loading { released = true } else { commit() }
+        case .keyUp:
+            return consumedKeys.remove(event.getIntegerValueField(.keyboardEventKeycode)) != nil
+        case .keyDown:
+            let key = event.getIntegerValueField(.keyboardEventKeycode)
+            let flags = event.flags
+            if key == 48 && flags.contains(.maskAlternate) && !flags.contains(.maskCommand) && !flags.contains(.maskControl) {
+                // ⌥Tab toggles: open on the first press, cancel on the next.
+                if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                    let backward = flags.contains(.maskShift)
+                    tapState.toggle()
+                    DispatchQueue.main.async { [weak self] in self?.tapState.acknowledge(); self?.toggle(backward: backward) }
+                }
+                consumedKeys.insert(key); return true
             }
+            guard tapState.claim() else { return false }
+            DispatchQueue.main.async { [weak self] in self?.tapState.acknowledge(); self?.keyDown(key, flags: flags) }
+            consumedKeys.insert(key); return true
+        default:
+            // The switcher stays open after ⌥ is released; modifier changes never commit.
             return false
         }
-        if type == .keyUp { return consumedKeys.remove(key) != nil }
-        guard type == .keyDown else { return false }
-        if key == 48 && option && !event.flags.contains(.maskCommand) && !event.flags.contains(.maskControl) {
-            guard AXIsProcessTrusted() else { return false }
-            let step = event.flags.contains(.maskShift) ? -1 : 1
-            if visible {
-                if loading { pendingSteps += step } else { selection.move(step); render() }
-            } else { summon(step: step) }
-            consumedKeys.insert(key); return true
+    }
+
+    private func toggle(backward: Bool) {
+        if visible { dismiss(); return }
+        guard AXIsProcessTrusted() else { tapState.setOpen(false); return }
+        summon(step: backward ? -1 : 1)
+    }
+
+    private func mouseDown(_ type: CGEventType) {
+        guard visible, let panel, let view, panel.isVisible, type == .leftMouseDown,
+              panel.frame.contains(NSEvent.mouseLocation) else { dismiss(); return }
+        let mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
+        switch SwitcherHitTest.click(at: point, width: view.bounds.width, columns: columns,
+                                    count: view.records.count, offset: view.offset) {
+        case .select(let index): selection.select(index); commit()
+        case .cancel: dismiss()
+        case .quit: quit()
         }
-        guard visible else { return false }
-        // Keep unrelated shortcuts out of the previously focused application while cycling.
+    }
+
+    private func keyDown(_ key: Int64, flags: CGEventFlags) {
+        // If the panel is somehow gone while we still think it is open, release input.
+        guard visible, panel?.isVisible == true else { dismiss(); return }
         if key == 53 { dismiss() }
-        else if key == 36 || key == 76 { if loading { released = true } else { commit() } }
-        else if [123, 124, 125, 126, 48].contains(key) {
+        else if key == 36 || key == 76 || key == 49 { if loading { released = true } else { commit() } }
+        else if flags.contains(.maskCommand), (key == 13 || key == 46) {
+            if !loading, records.indices.contains(selection.index) {
+                windows.perform(key == 13 ? "close" : "minimize", on: records[selection.index])
+                dismiss()
+            }
+        } else if let number = Self.digitKeys[key] {
+            // 1…9, 0 = tenth card on the current page, matching the badges drawn on each card.
+            if !loading {
+                let index = max(page, 0) * pageSize + number - 1
+                if number <= pageSize, records.indices.contains(index) { selection.select(index); commit() }
+                else { NSSound.beep() }
+            }
+        } else if [123, 124, 125, 126, 48].contains(key) {
             let delta: Int
             switch key {
             case 123: delta = -1
             case 124: delta = 1
             case 125: delta = columns
             case 126: delta = -columns
-            default: delta = event.flags.contains(.maskShift) ? -1 : 1
+            default: delta = flags.contains(.maskShift) ? -1 : 1
             }
             if loading { pendingSteps += delta } else { selection.move(delta); render() }
-        } else if event.flags.contains(.maskCommand), (key == 13 || key == 46), !loading, !records.isEmpty {
-            let record = records[selection.index]
-            windows.perform(key == 13 ? "close" : "minimize", on: record)
-            dismiss()
         }
-        consumedKeys.insert(key); return true
     }
+
+    /// Virtual key codes for the number row and keypad, mapped to 1-based card numbers (0 → 10).
+    private static let digitKeys: [Int64: Int] = [
+        18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 29: 10,
+        83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9, 82: 10,
+    ]
 
     private func summon(step: Int) {
         dismiss()
         session += 1
         let token = session
         visible = true; loading = true; pendingSteps = step; released = false
-        commitOnOptionRelease = step != 0
         createPanel()
         view?.status = L.text("열린 창을 가져오는 중…", "Loading open windows…")
         view?.needsDisplay = true
@@ -229,6 +257,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let view = SwitcherView(frame: NSRect(origin: .zero, size: size))
         view.choose = { [weak self] index in self?.selection.select(index); self?.commit() }
         view.cancel = { [weak self] in self?.dismiss() }
+        view.quit = { [weak self] in self?.quit() }
         view.image = { [weak thumbnails] key in thumbnails?.cache.value(for: key) }
         panel.contentView = view; self.panel = panel; self.view = view
     }
@@ -260,7 +289,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func dismiss() {
-        session += 1; visible = false; loading = false; released = false; commitOnOptionRelease = false; page = -1
+        session += 1; visible = false; loading = false; released = false; page = -1
         panel?.orderOut(nil)
         view?.clear(); panel?.contentView = nil
         panel = nil; view = nil; records.removeAll()
@@ -350,4 +379,31 @@ final class AppController: NSObject, NSApplicationDelegate {
         print(memoryReport())
         dismiss()
     }
+}
+
+/// Switcher open/closed state shared with the event-tap thread.
+///
+/// Fail-safe: if the main thread has not picked up a swallowed event within
+/// `stallLimit`, the tap stops swallowing input so the rest of the system keeps
+/// working even when ScreenTap itself is stuck.
+final class TapState {
+    private let lock = NSLock()
+    private var open = false
+    private var waitingSince: UInt64?
+    private let stallLimit: UInt64 = 1_500_000_000
+
+    func setOpen(_ value: Bool) { lock.lock(); open = value; if !value { waitingSince = nil }; lock.unlock() }
+    func toggle() { lock.lock(); open.toggle(); lock.unlock() }
+    /// Called on the tap thread: true when the switcher should swallow this event.
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard open else { return false }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let since = waitingSince {
+            if now - since > stallLimit { open = false; waitingSince = nil; return false }
+        } else { waitingSince = now }
+        return true
+    }
+    /// Called on the main thread once it handles a forwarded event.
+    func acknowledge() { lock.lock(); waitingSince = nil; lock.unlock() }
 }

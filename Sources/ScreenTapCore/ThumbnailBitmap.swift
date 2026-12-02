@@ -19,6 +19,7 @@ public enum ThumbnailBitmap {
 public enum SwitcherClick: Equatable {
     case select(Int)
     case cancel
+    case quit
 }
 
 public enum SwitcherHitTest {
@@ -28,7 +29,12 @@ public enum SwitcherHitTest {
         return CGRect(x: 20 + CGFloat(index % columnCount) * cellWidth,
                       y: 62 + CGFloat(index / columnCount) * 184, width: cellWidth - 8, height: 176)
     }
+    /// Small "quit ScreenTap" kill switch in the panel's top-right corner.
+    public static func quitButton(width: CGFloat) -> CGRect {
+        CGRect(x: width - 24 - 58, y: 18, width: 58, height: 26)
+    }
     public static func click(at point: CGPoint, width: CGFloat, columns: Int, count: Int, offset: Int) -> SwitcherClick {
+        if quitButton(width: width).contains(point) { return .quit }
         for index in 0..<max(0, count) where cell(index: index, width: width, columns: columns).contains(point) {
             return .select(offset + index)
         }
