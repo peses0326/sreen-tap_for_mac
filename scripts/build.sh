@@ -12,7 +12,13 @@ cp Resources/AppIcon.icns "$app_path/Contents/Resources/AppIcon.icns"
 cp LICENSE NOTICE.md "$app_path/Contents/Resources/"
 cp Resources/Info.plist "$app_path/Contents/Info.plist"
 cp -R Resources/en.lproj Resources/ko.lproj "$app_path/Contents/Resources/"
-# Use SIGN_IDENTITY for a stable local signing certificate; default is ad-hoc personal use.
-codesign --force --sign "${SIGN_IDENTITY:--}" --identifier local.espark.screentap "$app_path"
+# Sign with the stable self-signed certificate when it is available so macOS keeps
+# Accessibility / Screen Recording approval across updates. Falls back to ad-hoc.
+identity="${SIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+  if security find-certificate -c "ScreenTap Self-Signed" >/dev/null 2>&1; then identity="ScreenTap Self-Signed"; else identity="-"; fi
+fi
+[[ "$identity" == "-" ]] && echo "warning: ad-hoc signing; permissions will need re-approval after each update" >&2
+codesign --force --sign "$identity" --identifier local.espark.screentap "$app_path"
 codesign --verify --strict "$app_path"
 echo "$app_path"

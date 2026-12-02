@@ -91,6 +91,13 @@ final class MemoryBudgetTests {
 }
 
 final class CaptureGateTests {
+    func testAbandonedCaptureFreesTheSlot() {
+        var gate = CaptureGate()
+        _ = gate.begin()!
+        checkNil(gate.begin())
+        gate.abandon()
+        checkNotNil(gate.begin())
+    }
     func testDismissAndReopenNeverStartsASecondCapture() {
         var gate = CaptureGate()
         let old = gate.begin()!
@@ -143,6 +150,11 @@ final class PreviewRegressionTests {
                       CGPoint(x: 40, y: 640), CGPoint(x: 700, y: 300), CGPoint(x: -5, y: 80)] {
             checkEqual(SwitcherHitTest.click(at: point, width: 1040, columns: 4, count: 5, offset: 0), .cancel)
         }
+    }
+    func testQuitButtonIsHitInTopRightOnly() {
+        let button = SwitcherHitTest.quitButton(width: 1040)
+        checkEqual(SwitcherHitTest.click(at: CGPoint(x: button.midX, y: button.midY), width: 1040, columns: 4, count: 5, offset: 0), .quit)
+        checkLessOrEqual(button.maxY, SwitcherHitTest.cell(index: 0, width: 1040, columns: 4).minY)
     }
     func testClickSelectsExactTileOnLaterPage() {
         checkEqual(SwitcherHitTest.click(at: CGPoint(x: 30, y: 80), width: 1040, columns: 4, count: 5, offset: 12), .select(12))
@@ -242,7 +254,9 @@ func checkNotNil<T>(_ a: T?, file: StaticString = #filePath, line: UInt = #line)
             ("portrait screenshot normalization", preview.testPortraitCaptureStaysInsideBudget),
             ("blank margins / gutters / empty cells cancel", preview.testBlankMarginsGuttersAndUnusedCellsCancel),
             ("exact tile clicks on later pages", preview.testClickSelectsExactTileOnLaterPage),
+            ("quit button sits above the grid", preview.testQuitButtonIsHitInTopRightOnly),
             ("capture dismissal / reopening", capture.testDismissAndReopenNeverStartsASecondCapture),
+            ("hung capture can be abandoned", capture.testAbandonedCaptureFreesTheSlot),
             ("1000 rapid page changes", capture.testManyPageChangesRejectStaleResultAndKeepOneSlot),
             ("duplicate capture completion", capture.testDuplicateCompletionCannotProduceAnImage),
             ("individual window MRU", order.testIndividualWindowsOfSameAppHaveIndependentRecency),
