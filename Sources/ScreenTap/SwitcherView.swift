@@ -14,6 +14,7 @@ final class SwitcherView: NSView {
     var image: ((WindowKey) -> CGImage?)?
     var choose: ((Int) -> Void)?
     var cancel: (() -> Void)?
+    var quit: (() -> Void)?
     private var icons: [pid_t: CGImage] = [:]
 
     func reset(records: [WindowRecord], selected: Int, offset: Int, total: Int, columns: Int) {
@@ -35,12 +36,13 @@ final class SwitcherView: NSView {
                 badge: record.minimized ? L.text(" · 최소화", " · Minimized") : (record.hidden ? L.text(" · 숨김", " · Hidden") : ""),
                 image: image?(record.key), icon: icons[record.key.pid])
         }
-        let hint = L.text("⌥ 놓기: 전환   ⇧⇥: 역순   방향키: 선택   Esc/여백 클릭: 취소   ⌘W: 닫기   ⌘M: 최소화",
-                          "Release ⌥ to switch   ⇧⇥: reverse   Arrows: select   Esc/blank click: cancel   ⌘W: close   ⌘M: minimize")
+        let hint = L.text("방향키/⇥: 선택   ↩/Space: 전환   1–9: 바로 전환   Esc/⌥⇥/바깥 클릭: 취소   ⌘W: 닫기   ⌘M: 최소화",
+                          "Arrows/⇥: select   ↩/Space: switch   1–9: jump   Esc/⌥⇥/outside click: cancel   ⌘W: close   ⌘M: minimize")
         // NSView has already flipped its drawing context; normalize it for the shared renderer.
         context.saveGState(); context.translateBy(x: 0, y: bounds.height); context.scaleBy(x: 1, y: -1)
         SwitcherRenderer.draw(in: context, size: bounds.size, cards: cards, selected: selected, offset: offset,
-                              total: total, columns: columns, status: status, hint: hint)
+                              total: total, columns: columns, status: status, hint: hint,
+                              quitLabel: L.text("✕ 종료", "✕ Quit"))
         context.restoreGState()
     }
     override func mouseDown(with event: NSEvent) {
@@ -48,6 +50,7 @@ final class SwitcherView: NSView {
         switch SwitcherHitTest.click(at: point, width: bounds.width, columns: columns, count: records.count, offset: offset) {
         case .select(let index): choose?(index)
         case .cancel: cancel?()
+        case .quit: quit?()
         }
     }
 }
