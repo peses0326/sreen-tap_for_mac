@@ -92,6 +92,9 @@ public struct CaptureGate {
         inFlight = true
         return generation
     }
+    /// Release a slot whose OS callback never arrived. The caller must ignore that
+    /// callback if it shows up later.
+    public mutating func abandon() { inFlight = false }
     public mutating func complete(_ token: UInt64) -> Bool {
         guard inFlight else { return false }
         inFlight = false

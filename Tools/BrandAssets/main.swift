@@ -135,6 +135,6 @@ let cards = apps.enumerated().map { SwitcherCard(app: $0.element, title: titles[
 let grid = bitmap(2080, 944)
 grid.scaleBy(x: 2, y: 2)
 SwitcherRenderer.draw(in: grid, size: CGSize(width: 1040, height: 472), cards: cards, selected: 1, offset: 0, total: 8, columns: 4, status: "",
-    hint: "Release ⌥ to switch    ⇧⇥ Reverse    ←↑↓→ Select    Esc or blank click Cancel")
+    hint: "←↑↓→ Select    ↩ Switch    1–9 Jump    Esc or outside click Cancel")
 try write(grid.makeImage()!, assets.appendingPathComponent("switcher-demo.png"))
 print("Exported original app icons and production-rendered demo grid to site/assets")

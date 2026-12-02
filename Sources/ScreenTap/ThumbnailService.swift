@@ -7,6 +7,10 @@ import ScreenTapCore
 final class ThumbnailService {
     let cache = ByteCache<WindowKey, CGImage>(limit: 12 * 1024 * 1024)
     private var gate = CaptureGate()
+    /// Identifies the OS request occupying the gate, so a request abandoned after
+    /// `timeout` cannot release a newer one when its callback finally arrives.
+    private var request = 0
+    private let timeout: TimeInterval = 4
     private var pending: (() -> Void)?
     private var pressure: DispatchSourceMemoryPressure?
     private var requested = 0
@@ -35,7 +39,23 @@ final class ThumbnailService {
     /// Drop every cached thumbnail (memory pressure, permission revoked).
     func clear() { cancel(); cache.removeAll() }
 
-    private func completed(_ token: UInt64) -> Bool {
+    /// Start watching the OS request that now occupies the gate. Returns its id.
+    private func watch(_ token: UInt64, onTimeout: @escaping () -> Void) -> Int {
+        request += 1
+        let id = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self, id == self.request, self.gate.inFlight else { return }
+            self.request += 1
+            self.gate.abandon()
+            self.failed += 1; self.lastError = "ScreenCaptureKit did not answer within \(Int(self.timeout))s"
+            if token == self.gate.generation { onTimeout() }
+            else { let request = self.pending; self.pending = nil; request?() }
+        }
+        return id
+    }
+
+    private func completed(_ token: UInt64, request id: Int) -> Bool {
+        guard id == request else { return false }  // abandoned after a timeout
         if gate.complete(token) { return true }
         let request = pending; pending = nil; request?()
         return false
@@ -63,9 +83,13 @@ final class ThumbnailService {
         guard let token = gate.begin() else { return }
         requested = records.count; matched = 0; captured = 0; failed = 0
         lastError = "none"; lastSize = "none"; phase = "enumerating"
+        let id = watch(token) { [weak self] in
+            self?.phase = "enumeration timed out"
+            onStatus(L.text("미리보기를 가져오지 못했습니다 · 메뉴에서 진단을 복사해 주세요", "Previews unavailable · copy diagnostics from the menu"))
+        }
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, error in
             DispatchQueue.main.async {
-                guard let self, self.completed(token) else { return }
+                guard let self, self.completed(token, request: id) else { return }
                 guard let content, error == nil else {
                     self.phase = "enumeration failed"
                     self.lastError = Self.describe(error)
@@ -100,11 +124,14 @@ final class ThumbnailService {
         }
         guard gate.begin() != nil else { return }
         phase = "capturing"
+        let id = watch(token) { [weak self] in
+            self?.next(records.dropFirst(), windows: windows, token: token, onImage: onImage, onStatus: onStatus)
+        }
         capture(window) { [weak self] image, error, api in
             let rawSize = image.map { "\($0.width)x\($0.height)" } ?? "none"
             let copy = autoreleasepool { image.flatMap { ThumbnailBitmap.make(from: $0) } }
             DispatchQueue.main.async {
-                guard let self, self.completed(token) else { return }
+                guard let self, self.completed(token, request: id) else { return }
                 self.api = api; self.lastSize = rawSize
                 if let copy, self.cache.insert(copy, for: record.key, cost: copy.bytesPerRow * copy.height) {
                     self.captured += 1; onImage()
