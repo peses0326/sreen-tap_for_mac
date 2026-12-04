@@ -40,7 +40,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         NSApp.setActivationPolicy(.accessory)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = menuIcon()
+        item.button?.image = MenuBarIcon.current.image()
         rebuildMenu()
         hotkey.handle = { [weak self] type, event in self?.filter(type, event) ?? false }
         hotkey.disabled = { [weak self] in self?.dismiss() }
@@ -76,7 +76,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: ""); entry.target = self; menu.addItem(entry)
         }
         add(L.text("창 전환기 열기", "Open window switcher"), #selector(openFromMenu))
-        add(L.text("권한 설정 / 다시 연결", "Permissions / Reconnect"), #selector(reconnect))
+        add(L.text("설정 · 권한 / 메뉴 아이콘", "Settings · Permissions / Menu icon"), #selector(reconnect))
         add(L.text("메모리 진단 복사", "Copy memory diagnostics"), #selector(copyDiagnostics))
         add(L.text("ScreenTap 정보", "About ScreenTap"), #selector(showAbout))
         menu.addItem(.separator())
@@ -97,21 +97,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(sender.representedObject as? String, forKey: "language")
         dismiss(); rebuildMenu()
         if permissions?.window?.isVisible == true { permissions?.close(); permissions = nil; showPermissions() }
-    }
-    private func menuIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 18))
-        image.lockFocus()
-        NSColor.black.setStroke()
-        let back = NSBezierPath(roundedRect: NSRect(x: 1, y: 6, width: 13, height: 10), xRadius: 2, yRadius: 2)
-        back.lineWidth = 1.2; back.stroke()
-        let front = NSBezierPath(roundedRect: NSRect(x: 5, y: 2, width: 14, height: 11), xRadius: 2, yRadius: 2)
-        NSColor.white.setFill(); front.fill(); front.lineWidth = 1.2; front.stroke()
-        let arrow = NSBezierPath(); arrow.lineWidth = 1.4; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round
-        arrow.move(to: NSPoint(x: 8, y: 7.5)); arrow.line(to: NSPoint(x: 15.5, y: 7.5))
-        arrow.move(to: NSPoint(x: 12.5, y: 10)); arrow.line(to: NSPoint(x: 15.5, y: 7.5)); arrow.line(to: NSPoint(x: 12.5, y: 5))
-        arrow.stroke(); image.unlockFocus(); image.isTemplate = true
-        image.accessibilityDescription = "ScreenTap"
-        return image
     }
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
@@ -188,9 +173,25 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard visible, panel?.isVisible == true else { dismiss(); return }
         if key == 53 { dismiss() }
         else if key == 36 || key == 76 || key == 49 { if loading { released = true } else { commit() } }
-        else if flags.contains(.maskCommand), (key == 13 || key == 46) {
+        else if flags.contains(.maskCommand), key == 13 {
+            // ⌘W closes the selected window but keeps the switcher open for the next one.
             if !loading, records.indices.contains(selection.index) {
-                windows.perform(key == 13 ? "close" : "minimize", on: records[selection.index])
+                let record = records[selection.index]
+                windows.perform("close", on: record)
+                removeRecords(where: { $0.key == record.key })
+            }
+        } else if flags.contains(.maskCommand), key == 12 {
+            // ⌘Q quits the selected window's application and drops all of its windows.
+            if !loading, records.indices.contains(selection.index) {
+                let pid = records[selection.index].key.pid
+                if let app = NSRunningApplication(processIdentifier: pid),
+                   app.bundleIdentifier != "com.apple.finder", app.terminate() {
+                    removeRecords(where: { $0.key.pid == pid })
+                } else { NSSound.beep() }
+            }
+        } else if flags.contains(.maskCommand), key == 46 {
+            if !loading, records.indices.contains(selection.index) {
+                windows.perform("minimize", on: records[selection.index])
                 dismiss()
             }
         } else if let number = Self.digitKeys[key] {
@@ -211,6 +212,18 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
             if loading { pendingSteps += delta } else { selection.move(delta); render() }
         }
+    }
+
+    /// Remove closed windows from the open switcher, keeping the selection on the
+    /// card that took the removed one's place.
+    private func removeRecords(where shouldRemove: (WindowRecord) -> Bool) {
+        let current = selection.index
+        let removedBefore = records.prefix(current).filter(shouldRemove).count
+        records.removeAll(where: shouldRemove)
+        guard !records.isEmpty else { dismiss(); return }
+        selection.reset(count: records.count, selectPrevious: false)
+        selection.select(min(current - removedBefore, records.count - 1))
+        page = -1; render()
     }
 
     /// Virtual key codes for the number row and keypad, mapped to 1-based card numbers (0 → 10).
@@ -319,6 +332,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self?.refreshPermissions() ?? PermissionStatus(accessibility: false, screenRecording: false, shortcut: false)
             }
             controller.restart = { [weak self] in self?.restartForPermissions() }
+            controller.menuIconChanged = { [weak self] icon in self?.item.button?.image = icon.image() }
             permissions = controller
         }
         permissions?.present()

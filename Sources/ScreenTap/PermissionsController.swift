@@ -15,6 +15,8 @@ struct PermissionStatus: Equatable {
 final class PermissionsController: NSWindowController, NSWindowDelegate {
     var readStatus: (() -> PermissionStatus)?
     var restart: (() -> Void)?
+    var menuIconChanged: ((MenuBarIcon) -> Void)?
+    private let iconPicker = NSSegmentedControl()
     private var monitor: Timer?
     private var presentingConsent = false
     private var lastShownStatus: PermissionStatus?
@@ -34,7 +36,7 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
     private let closeButton = NSButton()
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 440),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 540),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "ScreenTap"; window.isReleasedWhenClosed = false; window.delegate = self
@@ -88,22 +90,49 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
         guard let root = window?.contentView else { return }
         let title = NSTextField(labelWithString: L.text("창 전환을 위한 권한 설정", "Permissions for window switching"))
         title.font = .boldSystemFont(ofSize: 23)
-        title.frame = NSRect(x: 28, y: 366, width: 565, height: 34); root.addSubview(title)
+        title.frame = NSRect(x: 28, y: 466, width: 565, height: 34); root.addSubview(title)
         let intro = NSTextField(wrappingLabelWithString: L.text("허용을 누르면 macOS에 권한을 요청합니다. 시스템 승인창에서 계속 진행해 주세요.", "Allow sends a permission request to macOS. Continue in the system approval dialog."))
         intro.textColor = .secondaryLabelColor
-        intro.frame = NSRect(x: 28, y: 320, width: 565, height: 40); root.addSubview(intro)
+        intro.frame = NSRect(x: 28, y: 420, width: 565, height: 40); root.addSubview(intro)
         addRow(root, title: L.text("접근성", "Accessibility"), detail: L.text("⌥Tab 단축키와 개별 창 전환", "⌥Tab shortcut and individual window switching"),
-               state: accessibilityState, button: accessibilityButton, action: #selector(requestAccessibility), y: 228)
+               state: accessibilityState, button: accessibilityButton, action: #selector(requestAccessibility), y: 328)
         addRow(root, title: L.text("화면 기록", "Screen Recording"), detail: L.text("창 미리보기 이미지 · 오디오는 캡처하지 않음", "Window thumbnails · no audio is captured"),
-               state: recordingState, button: recordingButton, action: #selector(requestRecording), y: 142)
+               state: recordingState, button: recordingButton, action: #selector(requestRecording), y: 242)
         message.font = .systemFont(ofSize: 11); message.textColor = .secondaryLabelColor
-        message.frame = NSRect(x: 28, y: 75, width: 565, height: 56); root.addSubview(message)
+        message.frame = NSRect(x: 28, y: 175, width: 565, height: 56); root.addSubview(message)
+        addIconPicker(root, y: 76)
         configure(closeButton, title: L.text("나중에", "Not now"), action: #selector(closeSetup), rect: NSRect(x: 28, y: 24, width: 100, height: 32), root: root)
         let location = NSButton()
         configure(location, title: L.text("앱 위치 보기", "Show app in Finder"), action: #selector(showAppLocation), rect: NSRect(x: 142, y: 24, width: 168, height: 32), root: root)
         let refresh = NSButton()
         configure(refresh, title: L.text("다시 확인", "Check again"), action: #selector(checkAgain), rect: NSRect(x: 328, y: 24, width: 118, height: 32), root: root)
         configure(restartButton, title: L.text("앱 재시작", "Restart app"), action: #selector(restartApp), rect: NSRect(x: 456, y: 24, width: 135, height: 32), root: root)
+    }
+    private func addIconPicker(_ root: NSView, y: CGFloat) {
+        let name = NSTextField(labelWithString: L.text("메뉴 막대 아이콘", "Menu bar icon")); name.font = .boldSystemFont(ofSize: 15)
+        name.frame = NSRect(x: 28, y: y + 54, width: 410, height: 22); root.addSubview(name)
+        let detail = NSTextField(labelWithString: L.text("화면 상단 메뉴 막대에 표시할 ScreenTap 아이콘을 고르세요.", "Choose the ScreenTap icon shown in the menu bar."))
+        detail.font = .systemFont(ofSize: 11); detail.textColor = .secondaryLabelColor
+        detail.frame = NSRect(x: 28, y: y + 34, width: 560, height: 18); root.addSubview(detail)
+        let icons = MenuBarIcon.allCases
+        iconPicker.segmentCount = icons.count
+        iconPicker.trackingMode = .selectOne
+        for (index, icon) in icons.enumerated() {
+            iconPicker.setImage(icon.image(), forSegment: index)
+            iconPicker.setImageScaling(.scaleProportionallyDown, forSegment: index)
+            iconPicker.setToolTip(icon.title, forSegment: index)
+            iconPicker.setWidth(52, forSegment: index)
+        }
+        iconPicker.selectedSegment = icons.firstIndex(of: MenuBarIcon.current) ?? 0
+        iconPicker.target = self; iconPicker.action = #selector(pickMenuIcon)
+        iconPicker.frame = NSRect(x: 28, y: y, width: CGFloat(icons.count) * 56, height: 30); root.addSubview(iconPicker)
+    }
+    @objc private func pickMenuIcon() {
+        let icons = MenuBarIcon.allCases
+        guard icons.indices.contains(iconPicker.selectedSegment) else { return }
+        let icon = icons[iconPicker.selectedSegment]
+        MenuBarIcon.current = icon
+        menuIconChanged?(icon)
     }
     private func addRow(_ root: NSView, title: String, detail: String, state: NSTextField, button: NSButton, action: Selector, y: CGFloat) {
         let name = NSTextField(labelWithString: title); name.font = .boldSystemFont(ofSize: 15)
