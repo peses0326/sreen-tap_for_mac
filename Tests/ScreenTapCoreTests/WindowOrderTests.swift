@@ -240,9 +240,45 @@ func checkLess<T: Comparable>(_ a: T, _ b: T, file: StaticString = #filePath, li
 func checkNil<T>(_ a: T?, file: StaticString = #filePath, line: UInt = #line) { checkTrue(a == nil, file: file, line: line) }
 func checkNotNil<T>(_ a: T?, file: StaticString = #filePath, line: UInt = #line) { checkTrue(a != nil, file: file, line: line) }
 
+final class ShortcutTests {
+    func testDefaultMatchesOptionTabAndShiftReverses() {
+        let shortcut = Shortcut.standard
+        checkEqual(shortcut.displayName, "⌥Tab")
+        checkTrue(shortcut.match(keyCode: 48, modifiers: .option).matches)
+        checkFalse(shortcut.match(keyCode: 48, modifiers: .option).backward)
+        checkTrue(shortcut.match(keyCode: 48, modifiers: [.option, .shift]).backward)
+        checkFalse(shortcut.match(keyCode: 48, modifiers: [.option, .command]).matches)
+        checkFalse(shortcut.match(keyCode: 48, modifiers: []).matches)
+        checkFalse(shortcut.match(keyCode: 49, modifiers: .option).matches)
+    }
+    func testCustomShortcutWithShiftRequiresShiftExactly() {
+        let shortcut = Shortcut(keyCode: 49, modifiers: [.control, .shift])
+        checkEqual(shortcut.displayName, "⌃⇧Space")
+        checkTrue(shortcut.match(keyCode: 49, modifiers: [.control, .shift]).matches)
+        checkFalse(shortcut.match(keyCode: 49, modifiers: .control).matches)
+        checkFalse(shortcut.match(keyCode: 49, modifiers: [.control, .shift]).backward)
+    }
+    func testInvalidShortcutsAreRejected() {
+        checkEqual(Shortcut(keyCode: 0, modifiers: []).problem, .needsModifier)
+        checkEqual(Shortcut(keyCode: 0, modifiers: .shift).problem, .needsModifier)
+        checkEqual(Shortcut(keyCode: 48, modifiers: .command).problem, .reserved)
+        checkEqual(Shortcut(keyCode: 13, modifiers: .command).problem, .reserved)
+        checkEqual(Shortcut(keyCode: 53, modifiers: .option).problem, .reserved)
+        checkNil(Shortcut(keyCode: 13, modifiers: [.command, .option]).problem)
+        checkNil(Shortcut.standard.problem)
+    }
+    func testStoredValueRoundTripsAndRejectsGarbage() {
+        let shortcut = Shortcut(keyCode: 50, modifiers: [.command, .option])
+        checkEqual(Shortcut(storedValue: shortcut.storedValue), shortcut)
+        checkNil(Shortcut(storedValue: nil))
+        checkNil(Shortcut(storedValue: "⌥Tab"))
+        checkNil(Shortcut(storedValue: ["keyCode": 0, "modifiers": 0]))
+    }
+}
+
 @main enum CoreChecks {
     static func main() {
-        let order = WindowOrderTests(), memory = MemoryBudgetTests(), capture = CaptureGateTests(), preview = PreviewRegressionTests(), branding = BrandingTests(), permission = PermissionRequestTests()
+        let order = WindowOrderTests(), memory = MemoryBudgetTests(), capture = CaptureGateTests(), preview = PreviewRegressionTests(), branding = BrandingTests(), permission = PermissionRequestTests(), shortcut = ShortcutTests()
         let tests: [(String, () -> Void)] = [
             ("permission consent dispatches native request; deny does nothing", permission.testDenyThenAllowRegistersWithSystemWithoutOpeningSettings),
             ("settings opens only on explicit follow-up", permission.testSettingsIsOnlyASeparateExplicitFollowup),
@@ -268,7 +304,11 @@ func checkNotNil<T>(_ a: T?, file: StaticString = #filePath, line: UInt = #line)
             ("1000 4K window stress", memory.testMany4KWindowsNeverExceedBudget),
             ("portrait and invalid size", memory.testPortraitTinyAndInvalidSizes),
             ("cache survives reopen; closed windows pruned", memory.testRetainDropsClosedWindowsWithoutTouchingRecency),
-            ("clear releases image references", memory.testClearReleasesCachedReferences)
+            ("clear releases image references", memory.testClearReleasesCachedReferences),
+            ("default ⌥Tab shortcut and ⇧ reverse", shortcut.testDefaultMatchesOptionTabAndShiftReverses),
+            ("custom shortcut including ⇧", shortcut.testCustomShortcutWithShiftRequiresShiftExactly),
+            ("invalid shortcuts rejected", shortcut.testInvalidShortcutsAreRejected),
+            ("shortcut persistence", shortcut.testStoredValueRoundTripsAndRejectsGarbage)
         ]
         for (name, test) in tests {
             let before = failures; test(); print("\(before == failures ? "PASS" : "FAIL") \(name)")

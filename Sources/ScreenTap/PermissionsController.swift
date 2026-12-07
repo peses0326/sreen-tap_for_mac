@@ -16,7 +16,14 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
     var readStatus: (() -> PermissionStatus)?
     var restart: (() -> Void)?
     var menuIconChanged: ((MenuBarIcon) -> Void)?
+    /// True while waiting for a new shortcut: the global shortcut must be paused.
+    var recordingShortcut: ((Bool) -> Void)?
+    var shortcutChanged: ((Shortcut) -> Void)?
     private let iconPicker = NSSegmentedControl()
+    private let shortcutButton = NSButton()
+    private let shortcutResetButton = NSButton()
+    private let shortcutNote = NSTextField(labelWithString: "")
+    private var shortcutMonitor: Any?
     private var monitor: Timer?
     private var presentingConsent = false
     private var lastShownStatus: PermissionStatus?
@@ -36,7 +43,7 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
     private let closeButton = NSButton()
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 540),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 650),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "ScreenTap"; window.isReleasedWhenClosed = false; window.delegate = self
@@ -67,11 +74,13 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
         restartButton.isHidden = status.isReady
         closeButton.title = status.isReady ? L.text("완료", "Done") : L.text("나중에", "Not now")
         message.stringValue = status.isReady
-            ? L.text("설정이 완료됐습니다. ⌥Tab으로 창을 전환하세요.", "You're ready. Use ⌥Tab to switch windows.")
+            ? L.text("설정이 완료됐습니다. \(Shortcut.saved.displayName)으로 창을 전환하세요.", "You're ready. Use \(Shortcut.saved.displayName) to switch windows.")
             : L.text("설정에서 ScreenTap을 켜면 상태를 자동으로 확인합니다. 이미 켰는데도 대기 중이면 앱을 재시작해 주세요. macOS가 새 실행에서 권한을 반영해야 할 수 있습니다.", "Status updates automatically when you enable ScreenTap in System Settings. If it still says awaiting permission, restart the app. macOS may need a new process to apply the change.")
     }
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
-    func windowWillClose(_ notification: Notification) { stopMonitoring() }
+    // Recording only works while this window receives keys; never leave the shortcut paused.
+    func windowDidResignKey(_ notification: Notification) { stopRecording() }
+    func windowWillClose(_ notification: Notification) { stopMonitoring(); stopRecording() }
 
     private func startMonitoring() {
         guard monitor == nil else { return }
@@ -90,16 +99,17 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
         guard let root = window?.contentView else { return }
         let title = NSTextField(labelWithString: L.text("창 전환을 위한 권한 설정", "Permissions for window switching"))
         title.font = .boldSystemFont(ofSize: 23)
-        title.frame = NSRect(x: 28, y: 466, width: 565, height: 34); root.addSubview(title)
+        title.frame = NSRect(x: 28, y: 576, width: 565, height: 34); root.addSubview(title)
         let intro = NSTextField(wrappingLabelWithString: L.text("허용을 누르면 macOS에 권한을 요청합니다. 시스템 승인창에서 계속 진행해 주세요.", "Allow sends a permission request to macOS. Continue in the system approval dialog."))
         intro.textColor = .secondaryLabelColor
-        intro.frame = NSRect(x: 28, y: 420, width: 565, height: 40); root.addSubview(intro)
-        addRow(root, title: L.text("접근성", "Accessibility"), detail: L.text("⌥Tab 단축키와 개별 창 전환", "⌥Tab shortcut and individual window switching"),
-               state: accessibilityState, button: accessibilityButton, action: #selector(requestAccessibility), y: 328)
+        intro.frame = NSRect(x: 28, y: 530, width: 565, height: 40); root.addSubview(intro)
+        addRow(root, title: L.text("접근성", "Accessibility"), detail: L.text("전환기 단축키와 개별 창 전환", "Switcher shortcut and individual window switching"),
+               state: accessibilityState, button: accessibilityButton, action: #selector(requestAccessibility), y: 438)
         addRow(root, title: L.text("화면 기록", "Screen Recording"), detail: L.text("창 미리보기 이미지 · 오디오는 캡처하지 않음", "Window thumbnails · no audio is captured"),
-               state: recordingState, button: recordingButton, action: #selector(requestRecording), y: 242)
+               state: recordingState, button: recordingButton, action: #selector(requestRecording), y: 352)
         message.font = .systemFont(ofSize: 11); message.textColor = .secondaryLabelColor
-        message.frame = NSRect(x: 28, y: 175, width: 565, height: 56); root.addSubview(message)
+        message.frame = NSRect(x: 28, y: 285, width: 565, height: 56); root.addSubview(message)
+        addShortcutRecorder(root, y: 186)
         addIconPicker(root, y: 76)
         configure(closeButton, title: L.text("나중에", "Not now"), action: #selector(closeSetup), rect: NSRect(x: 28, y: 24, width: 100, height: 32), root: root)
         let location = NSButton()
@@ -126,6 +136,65 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
         iconPicker.selectedSegment = icons.firstIndex(of: MenuBarIcon.current) ?? 0
         iconPicker.target = self; iconPicker.action = #selector(pickMenuIcon)
         iconPicker.frame = NSRect(x: 28, y: y, width: CGFloat(icons.count) * 56, height: 30); root.addSubview(iconPicker)
+    }
+    private func addShortcutRecorder(_ root: NSView, y: CGFloat) {
+        let name = NSTextField(labelWithString: L.text("전환기 단축키", "Switcher shortcut")); name.font = .boldSystemFont(ofSize: 15)
+        name.frame = NSRect(x: 28, y: y + 54, width: 410, height: 22); root.addSubview(name)
+        shortcutNote.font = .systemFont(ofSize: 11); shortcutNote.textColor = .secondaryLabelColor
+        shortcutNote.frame = NSRect(x: 28, y: y + 34, width: 560, height: 18); root.addSubview(shortcutNote)
+        configure(shortcutButton, title: "", action: #selector(toggleRecording), rect: NSRect(x: 28, y: y - 2, width: 180, height: 32), root: root)
+        configure(shortcutResetButton, title: L.text("기본값 (⌥Tab)", "Default (⌥Tab)"), action: #selector(resetShortcut),
+                  rect: NSRect(x: 216, y: y - 2, width: 150, height: 32), root: root)
+        showShortcut()
+    }
+    private func showShortcut(note: String? = nil) {
+        let recording = shortcutMonitor != nil
+        shortcutButton.title = recording ? L.text("새 단축키를 누르세요…", "Press new shortcut…") : Shortcut.saved.displayName
+        shortcutResetButton.isEnabled = !recording && Shortcut.saved != .standard
+        shortcutNote.textColor = note == nil ? .secondaryLabelColor : .systemOrange
+        shortcutNote.stringValue = note ?? (recording
+            ? L.text("⌃ ⌥ ⌘ 중 하나 이상과 키를 함께 누르세요. Esc를 누르면 취소합니다.", "Press a key with ⌃, ⌥ or ⌘. Esc cancels.")
+            : L.text("버튼을 눌러 새 단축키를 입력하세요. ⇧를 함께 누르면 이전 창부터 선택합니다.", "Click the button and type a new shortcut. Add ⇧ to start from the previous window."))
+    }
+    @objc private func toggleRecording() { shortcutMonitor == nil ? startRecording() : stopRecording() }
+    private func startRecording() {
+        guard shortcutMonitor == nil else { return }
+        recordingShortcut?(true)
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            self.record(event); return nil
+        }
+        showShortcut()
+    }
+    private func stopRecording(note: String? = nil) {
+        guard let monitor = shortcutMonitor else { return }
+        NSEvent.removeMonitor(monitor); shortcutMonitor = nil
+        recordingShortcut?(false)
+        showShortcut(note: note)
+    }
+    private func record(_ event: NSEvent) {
+        let modifiers = Shortcut.Modifiers(event.modifierFlags)
+        let key = Int64(event.keyCode)
+        if key == 53 && modifiers.isEmpty { stopRecording(); return }
+        let shortcut = Shortcut(keyCode: key, modifiers: modifiers)
+        switch shortcut.problem {
+        case .needsModifier:
+            NSSound.beep()
+            shortcutNote.textColor = .systemOrange
+            shortcutNote.stringValue = L.text("\(shortcut.displayName): ⌃ ⌥ ⌘ 중 하나 이상을 함께 눌러 주세요.", "\(shortcut.displayName): include ⌃, ⌥ or ⌘.")
+        case .reserved:
+            NSSound.beep()
+            shortcutNote.textColor = .systemOrange
+            shortcutNote.stringValue = L.text("\(shortcut.displayName)은 시스템이나 전환기에서 쓰는 키라 사용할 수 없습니다.", "\(shortcut.displayName) is used by macOS or the switcher.")
+        case nil:
+            shortcutChanged?(shortcut)
+            stopRecording(); refresh(force: true)
+        }
+    }
+    @objc private func resetShortcut() {
+        stopRecording()
+        shortcutChanged?(.standard)
+        showShortcut(); refresh(force: true)
     }
     @objc private func pickMenuIcon() {
         let icons = MenuBarIcon.allCases

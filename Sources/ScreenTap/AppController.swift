@@ -42,6 +42,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuBarIcon.current.image()
         rebuildMenu()
+        tapState.shortcut = Shortcut.saved
         hotkey.handle = { [weak self] type, event in self?.filter(type, event) ?? false }
         hotkey.disabled = { [weak self] in self?.dismiss() }
         thumbnails.onPressure = { [weak self] in
@@ -76,7 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: ""); entry.target = self; menu.addItem(entry)
         }
         add(L.text("창 전환기 열기", "Open window switcher"), #selector(openFromMenu))
-        add(L.text("설정 · 권한 / 메뉴 아이콘", "Settings · Permissions / Menu icon"), #selector(reconnect))
+        add(L.text("설정 · 권한 / 단축키 / 메뉴 아이콘", "Settings · Permissions / Shortcut / Menu icon"), #selector(reconnect))
         add(L.text("메모리 진단 복사", "Copy memory diagnostics"), #selector(copyDiagnostics))
         add(L.text("ScreenTap 정보", "About ScreenTap"), #selector(showAbout))
         menu.addItem(.separator())
@@ -116,8 +117,10 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     /// Runs on the event-tap thread: decides synchronously whether to swallow the
     /// event and hands the actual work to the main thread. When the switcher is
-    /// closed, everything except ⌥Tab passes straight through.
+    /// closed, everything except the switcher shortcut passes straight through.
     private func filter(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        // While the settings window records a new shortcut, every key must reach it.
+        if tapState.paused, type == .keyDown || type == .keyUp { consumedKeys.removeAll(); return false }
         switch type {
         case .leftMouseUp, .rightMouseUp:
             return consumedMouseUps.remove(type) != nil
@@ -131,10 +134,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         case .keyDown:
             let key = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
-            if key == 48 && flags.contains(.maskAlternate) && !flags.contains(.maskCommand) && !flags.contains(.maskControl) {
-                // ⌥Tab toggles: open on the first press, cancel on the next.
+            let shortcut = tapState.shortcut.match(keyCode: key, modifiers: Shortcut.Modifiers(flags))
+            if shortcut.matches {
+                // The shortcut toggles: open on the first press, cancel on the next.
                 if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                    let backward = flags.contains(.maskShift)
+                    let backward = shortcut.backward
                     tapState.toggle()
                     DispatchQueue.main.async { [weak self] in self?.tapState.acknowledge(); self?.toggle(backward: backward) }
                 }
@@ -333,6 +337,12 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
             controller.restart = { [weak self] in self?.restartForPermissions() }
             controller.menuIconChanged = { [weak self] icon in self?.item.button?.image = icon.image() }
+            controller.recordingShortcut = { [weak self] recording in
+                self?.dismiss(); self?.tapState.paused = recording
+            }
+            controller.shortcutChanged = { [weak self] shortcut in
+                Shortcut.saved = shortcut; self?.tapState.shortcut = shortcut
+            }
             permissions = controller
         }
         permissions?.present()
@@ -404,6 +414,18 @@ final class TapState {
     private let lock = NSLock()
     private var open = false
     private var waitingSince: UInt64?
+    private var currentShortcut = Shortcut.standard
+    private var isPaused = false
+    /// The switcher shortcut; read on the tap thread for every key-down.
+    var shortcut: Shortcut {
+        get { lock.lock(); defer { lock.unlock() }; return currentShortcut }
+        set { lock.lock(); currentShortcut = newValue; lock.unlock() }
+    }
+    /// True while a new shortcut is being recorded: the tap passes all keys through.
+    var paused: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return isPaused }
+        set { lock.lock(); isPaused = newValue; lock.unlock() }
+    }
     private let stallLimit: UInt64 = 1_500_000_000
 
     func setOpen(_ value: Bool) { lock.lock(); open = value; if !value { waitingSince = nil }; lock.unlock() }
