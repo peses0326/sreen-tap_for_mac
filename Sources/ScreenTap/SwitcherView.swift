@@ -36,8 +36,9 @@ final class SwitcherView: NSView {
                 badge: record.minimized ? L.text(" · 최소화", " · Minimized") : (record.hidden ? L.text(" · 숨김", " · Hidden") : ""),
                 image: image?(record.key), icon: icons[record.key.pid])
         }
-        let hint = L.text("방향키/⇥: 선택   ↩/Space: 전환   1–9: 바로 전환   Esc/⌥⇥/바깥 클릭: 취소   ⌘W: 창 닫기   ⌘Q: 앱 종료   ⌘M: 최소화",
-                          "Arrows/⇥: select   ↩/Space: switch   1–9: jump   Esc/⌥⇥/outside click: cancel   ⌘W: close   ⌘Q: quit app   ⌘M: minimize")
+        let toggle = Shortcut.saved.displayName
+        let hint = L.text("방향키/⇥: 선택   ↩/Space: 전환   1–9: 바로 전환   Esc/\(toggle)/바깥 클릭: 취소   ⌘W: 창 닫기   ⌘Q: 앱 종료   ⌘M: 최소화",
+                          "Arrows/⇥: select   ↩/Space: switch   1–9: jump   Esc/\(toggle)/outside click: cancel   ⌘W: close   ⌘Q: quit app   ⌘M: minimize")
         // NSView has already flipped its drawing context; normalize it for the shared renderer.
         context.saveGState(); context.translateBy(x: 0, y: bounds.height); context.scaleBy(x: 1, y: -1)
         SwitcherRenderer.draw(in: context, size: bounds.size, cards: cards, selected: selected, offset: offset,
