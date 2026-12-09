@@ -28,15 +28,21 @@ public struct Shortcut: Equatable {
     public enum Problem: Equatable {
         /// Needs ⌃, ⌥ or ⌘: a bare key or ⇧+key would block ordinary typing.
         case needsModifier
-        /// Esc, ⌘Tab and the switcher's own ⌘W / ⌘Q / ⌘M must keep their meaning.
+        /// Esc and the switcher's own ⌘W / ⌘Q / ⌘M must keep their meaning.
         case reserved
     }
 
     public var problem: Problem? {
         if modifiers.intersection([.control, .option, .command]).isEmpty { return .needsModifier }
         if keyCode == 53 || Self.modifierKeyCodes.contains(keyCode) { return .reserved }
-        if modifiers.subtracting(.shift) == .command && [48, 12, 13, 46].contains(keyCode) { return .reserved }
+        if modifiers.subtracting(.shift) == .command && [12, 13, 46].contains(keyCode) { return .reserved }
         return nil
+    }
+
+    /// ⌘Tab (or ⌘⇧Tab) belongs to the macOS app switcher, which sees it before any
+    /// event tap; ScreenTap has to turn that system shortcut off to receive it.
+    public var replacesSystemAppSwitcher: Bool {
+        keyCode == 48 && modifiers.subtracting(.shift) == .command
     }
 
     /// Whether a key-down with these modifiers triggers the shortcut, and in which direction.
