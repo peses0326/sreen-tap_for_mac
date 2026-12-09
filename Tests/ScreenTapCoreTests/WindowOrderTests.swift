@@ -261,7 +261,11 @@ final class ShortcutTests {
     func testInvalidShortcutsAreRejected() {
         checkEqual(Shortcut(keyCode: 0, modifiers: []).problem, .needsModifier)
         checkEqual(Shortcut(keyCode: 0, modifiers: .shift).problem, .needsModifier)
-        checkEqual(Shortcut(keyCode: 48, modifiers: .command).problem, .reserved)
+        checkNil(Shortcut(keyCode: 48, modifiers: .command).problem)
+        checkTrue(Shortcut(keyCode: 48, modifiers: .command).replacesSystemAppSwitcher)
+        checkTrue(Shortcut(keyCode: 48, modifiers: [.command, .shift]).replacesSystemAppSwitcher)
+        checkFalse(Shortcut(keyCode: 48, modifiers: [.command, .option]).replacesSystemAppSwitcher)
+        checkFalse(Shortcut.standard.replacesSystemAppSwitcher)
         checkEqual(Shortcut(keyCode: 13, modifiers: .command).problem, .reserved)
         checkEqual(Shortcut(keyCode: 53, modifiers: .option).problem, .reserved)
         checkNil(Shortcut(keyCode: 13, modifiers: [.command, .option]).problem)

@@ -43,6 +43,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         item.button?.image = MenuBarIcon.current.image()
         rebuildMenu()
         tapState.shortcut = Shortcut.saved
+        SystemAppSwitcher.restore()
         hotkey.handle = { [weak self] type, event in self?.filter(type, event) ?? false }
         hotkey.disabled = { [weak self] in self?.dismiss() }
         thumbnails.onPressure = { [weak self] in
@@ -105,9 +106,11 @@ final class AppController: NSObject, NSApplicationDelegate {
             .applicationName: "ScreenTap", .applicationVersion: appVersion,
             .credits: NSAttributedString(string: L.text("창을 보고, 선택하고, 하던 일을 이어가세요.", "See your windows. Keep your flow."))])
     }
-    @objc private func quit() { dismiss(); hotkey.stop(); NSApp.terminate(nil) }
+    func applicationWillTerminate(_ notification: Notification) { SystemAppSwitcher.restore() }
+    @objc private func quit() { dismiss(); hotkey.stop(); SystemAppSwitcher.restore(); NSApp.terminate(nil) }
     @objc private func reconnect() {
         hotkey.stop(); windows.stop(); lastAccessibility = nil
+        updateSystemAppSwitcher()
         showPermissions()
     }
     @objc private func openFromMenu() {
@@ -326,7 +329,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         if lastScreenRecording == true && !recording { thumbnails.clear(); view?.needsDisplay = true }
         if lastScreenRecording == false && recording && visible && !loading { page = -1; render() }
         lastAccessibility = accessibility; lastScreenRecording = recording
+        updateSystemAppSwitcher()
         return PermissionStatus(accessibility: accessibility, screenRecording: recording, shortcut: shortcut)
+    }
+
+    /// Turn the macOS ⌘Tab switcher off only while ScreenTap can actually handle ⌘Tab
+    /// (its event tap is running), or while the settings window is recording a shortcut
+    /// so that ⌘Tab can be typed at all. Otherwise the user would be left with no ⌘Tab.
+    private func updateSystemAppSwitcher() {
+        let recording = tapState.paused
+        let active = hotkey.isEnabled && tapState.shortcut.replacesSystemAppSwitcher
+        SystemAppSwitcher.setSuppressed(recording || active)
     }
 
     @objc private func showPermissions() {
@@ -338,10 +351,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             controller.restart = { [weak self] in self?.restartForPermissions() }
             controller.menuIconChanged = { [weak self] icon in self?.item.button?.image = icon.image() }
             controller.recordingShortcut = { [weak self] recording in
-                self?.dismiss(); self?.tapState.paused = recording
+                self?.dismiss(); self?.tapState.paused = recording; self?.updateSystemAppSwitcher()
             }
             controller.shortcutChanged = { [weak self] shortcut in
-                Shortcut.saved = shortcut; self?.tapState.shortcut = shortcut
+                Shortcut.saved = shortcut; self?.tapState.shortcut = shortcut; self?.updateSystemAppSwitcher()
             }
             permissions = controller
         }
