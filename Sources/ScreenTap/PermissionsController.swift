@@ -154,6 +154,8 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
         shortcutNote.textColor = note == nil ? .secondaryLabelColor : .systemOrange
         shortcutNote.stringValue = note ?? (recording
             ? L.text("⌃ ⌥ ⌘ 중 하나 이상과 키를 함께 누르세요. Esc를 누르면 취소합니다.", "Press a key with ⌃, ⌥ or ⌘. Esc cancels.")
+            : Shortcut.saved.replacesSystemAppSwitcher
+            ? L.text("ScreenTap이 켜져 있는 동안 macOS 기본 ⌘Tab 앱 전환기를 대신합니다. 종료하면 원래대로 돌아옵니다.", "Replaces the macOS ⌘Tab app switcher while ScreenTap runs. Quitting restores it.")
             : L.text("버튼을 눌러 새 단축키를 입력하세요. ⇧를 함께 누르면 이전 창부터 선택합니다.", "Click the button and type a new shortcut. Add ⇧ to start from the previous window."))
     }
     @objc private func toggleRecording() { shortcutMonitor == nil ? startRecording() : stopRecording() }
@@ -185,7 +187,7 @@ final class PermissionsController: NSWindowController, NSWindowDelegate {
         case .reserved:
             NSSound.beep()
             shortcutNote.textColor = .systemOrange
-            shortcutNote.stringValue = L.text("\(shortcut.displayName)은 시스템이나 전환기에서 쓰는 키라 사용할 수 없습니다.", "\(shortcut.displayName) is used by macOS or the switcher.")
+            shortcutNote.stringValue = L.text("\(shortcut.displayName)은 전환기 안에서 쓰는 키라 사용할 수 없습니다.", "\(shortcut.displayName) is used inside the switcher.")
         case nil:
             shortcutChanged?(shortcut)
             stopRecording(); refresh(force: true)
