@@ -23,7 +23,30 @@ enum MenuBarIcon: String, CaseIterable {
         }
     }
 
-    func image() -> NSImage {
+    /// `badged` adds a red dot in the top-right corner (an update is available).
+    func image(badged: Bool = false) -> NSImage {
+        let base = plainImage()
+        guard badged else { return base }
+        let badgedImage = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect)
+            if base.isTemplate {
+                // A coloured dot makes the whole image non-template, so tint the glyph
+                // by hand with the menu bar's current label colour.
+                NSColor.labelColor.set(); rect.fill(using: .sourceAtop)
+            }
+            let diameter = (min(rect.width, rect.height) * 0.42).rounded()
+            let dot = NSRect(x: rect.maxX - diameter, y: rect.maxY - diameter, width: diameter, height: diameter)
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(ovalIn: dot.insetBy(dx: -1.2, dy: -1.2)).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSColor.systemRed.setFill(); NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        badgedImage.accessibilityDescription = L.text("ScreenTap · 업데이트 있음", "ScreenTap · update available")
+        return badgedImage
+    }
+
+    private func plainImage() -> NSImage {
         let image: NSImage
         switch self {
         case .app: image = Self.appIcon()

@@ -280,9 +280,46 @@ final class ShortcutTests {
     }
 }
 
+final class UpdateTests {
+    func testVersionOrdering() {
+        checkTrue(AppVersion("0.3.1")! < AppVersion("v0.3.2")!)
+        checkTrue(AppVersion("0.3.9")! < AppVersion("0.10.0")!)
+        checkTrue(AppVersion("1.0")! == AppVersion("1.0.0")!)
+        checkFalse(AppVersion("0.3.1")! < AppVersion("0.3.1")!)
+        checkNil(AppVersion("dev")); checkNil(AppVersion("0.3.x")); checkNil(AppVersion(""))
+        checkEqual(AppVersion("v1.2.3")!.description, "1.2.3")
+    }
+    func testReleaseParsing() {
+        let assets: [[String: Any]] = [
+            ["name": "ScreenTap-macOS-arm64.zip", "browser_download_url": "https://github.com/x/releases/download/v0.4.0/ScreenTap-macOS-arm64.zip"],
+            ["name": "SHA256SUMS", "browser_download_url": "https://github.com/x/releases/download/v0.4.0/SHA256SUMS"]]
+        let json: [String: Any] = ["tag_name": "v0.4.0", "html_url": "https://github.com/x/releases/tag/v0.4.0", "assets": assets, "body": "notes"]
+        let release = ReleaseInfo(json: json)
+        checkNotNil(release)
+        checkTrue(release?.isNewer(than: AppVersion("0.3.1")) == true)
+        checkTrue(release?.isNewer(than: AppVersion("0.4.0")) == false)
+        checkTrue(release?.isNewer(than: nil) == false)
+        checkNotNil(release?.checksumsURL)
+        var draft = json; draft["draft"] = true
+        checkNil(ReleaseInfo(json: draft))
+        var noZip = json; noZip["assets"] = [assets[1]]
+        checkNil(ReleaseInfo(json: noZip))
+        var http = json; http["assets"] = [["name": "ScreenTap-macOS-arm64.zip", "browser_download_url": "http://evil/zip"]]
+        checkNil(ReleaseInfo(json: http))
+    }
+    func testChecksumListing() {
+        let hash = String(repeating: "ab", count: 32)
+        let listing = "\(hash)  ScreenTap-macOS-arm64.zip\n\(String(repeating: "cd", count: 32)) *ScreenTap-0.4.0-arm64.dmg\n"
+        checkEqual(expectedChecksum(for: "ScreenTap-macOS-arm64.zip", in: listing), hash)
+        checkEqual(expectedChecksum(for: "ScreenTap-0.4.0-arm64.dmg", in: listing), String(repeating: "cd", count: 32))
+        checkNil(expectedChecksum(for: "missing.zip", in: listing))
+        checkNil(expectedChecksum(for: "x.zip", in: "nothex  x.zip"))
+    }
+}
+
 @main enum CoreChecks {
     static func main() {
-        let order = WindowOrderTests(), memory = MemoryBudgetTests(), capture = CaptureGateTests(), preview = PreviewRegressionTests(), branding = BrandingTests(), permission = PermissionRequestTests(), shortcut = ShortcutTests()
+        let order = WindowOrderTests(), memory = MemoryBudgetTests(), capture = CaptureGateTests(), preview = PreviewRegressionTests(), branding = BrandingTests(), permission = PermissionRequestTests(), shortcut = ShortcutTests(), update = UpdateTests()
         let tests: [(String, () -> Void)] = [
             ("permission consent dispatches native request; deny does nothing", permission.testDenyThenAllowRegistersWithSystemWithoutOpeningSettings),
             ("settings opens only on explicit follow-up", permission.testSettingsIsOnlyASeparateExplicitFollowup),
@@ -312,7 +349,10 @@ final class ShortcutTests {
             ("default ⌥Tab shortcut and ⇧ reverse", shortcut.testDefaultMatchesOptionTabAndShiftReverses),
             ("custom shortcut including ⇧", shortcut.testCustomShortcutWithShiftRequiresShiftExactly),
             ("invalid shortcuts rejected", shortcut.testInvalidShortcutsAreRejected),
-            ("shortcut persistence", shortcut.testStoredValueRoundTripsAndRejectsGarbage)
+            ("shortcut persistence", shortcut.testStoredValueRoundTripsAndRejectsGarbage),
+            ("version ordering", update.testVersionOrdering),
+            ("GitHub release parsing", update.testReleaseParsing),
+            ("SHA256SUMS lookup", update.testChecksumListing)
         ]
         for (name, test) in tests {
             let before = failures; test(); print("\(before == failures ? "PASS" : "FAIL") \(name)")
