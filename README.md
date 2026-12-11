@@ -3,6 +3,7 @@
 <p align="center">창은 한눈에. 전환은 한 번에.<br>See your windows. Keep your flow.</p>
 <p align="center">Native macOS · Swift + AppKit · MIT License</p>
 <p align="center"><b>한국어</b> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="https://buymeacoffee.com/parkes"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a></p>
 
 ![ScreenTap window switcher](site/assets/switcher-demo.png)
 
@@ -43,6 +44,7 @@ Apple Silicon, macOS 14 이상이 필요합니다. 실제 실행 검증 환경�
 | 메뉴 → 설정 → 전환기 단축키 | 단축키 변경 (⌃ ⌥ ⌘ 중 하나 이상 포함, ⇧를 더하면 역방향) · 기본값 복원 ⌘Tab을 고르면 ScreenTap 실행 중에는 macOS 기본 앱 전환기를 대신하고, 종료하면 원래대로 돌아옵니다. |
 | 메뉴 → 언어 | 시스템 언어 / 한국어 / 영어 |
 | 메뉴 → 업데이트 확인 | GitHub 릴리스에서 새 버전 확인 |
+| 메뉴 → ☕ 후원하기 | Buy Me a Coffee 열기 |
 
 선택 중인 창은 미리보기가 1.5배로 확대되어 표시됩니다. 전환기 안쪽 여백이나 바깥 화면을 클릭하면 취소합니다. 이 클릭은 뒤쪽 앱에 전달되지 않습니다. Option을 놓아도 전환기는 닫히지 않으므로 천천히 골라도 됩니다.
 
@@ -131,6 +133,12 @@ Apple 프레임워크로 직접 작성한 독립 구현이며 외부 코드·이
 다른 Space·전체 화면·최소화 창의 정확한 활성화는 앱과 macOS 버전에 따라 추가 검증이 필요합니다. 앱별 제외 규칙, 탭 그룹화, 로그인 시 실행은 포함하지 않았습니다.
 
 AX 창과 캡처 창의 정확한 연결을 위해 `_AXUIElementGetWindow` 비공개 함수를 선택적으로 사용하며 `WindowService.swift`에 격리했습니다. 실패 시 `AXWindowNumber`를 시도하고, 둘 다 실패하면 해당 창을 제외합니다. Mac App Store 배포를 목표로 한 구현은 아닙니다.
+
+## 후원
+
+ScreenTap이 도움이 되셨다면 커피 한 잔으로 응원해 주세요. 앱 메뉴의 **☕ 후원하기**에서도 열 수 있습니다.
+
+[☕ Buy Me a Coffee](https://buymeacoffee.com/parkes)
 
 ## 저작권과 라이선스
 

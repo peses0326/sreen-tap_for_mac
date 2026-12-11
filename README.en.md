@@ -3,6 +3,7 @@
 <p align="center">See your windows. Keep your flow.</p>
 <p align="center">Native macOS · Swift + AppKit · MIT License</p>
 <p align="center"><a href="README.md">한국어</a> · <b>English</b></p>
+<p align="center"><a href="https://buymeacoffee.com/parkes"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a></p>
 
 ![ScreenTap window switcher](site/assets/switcher-demo.png)
 
@@ -42,6 +43,7 @@ The app's language follows the system by default. Choose **Language → English 
 | Menu → Open window switcher | Open the switcher from the menu |
 | Menu → Language | System / Korean / English |
 | Menu → Check for Updates | Look for a new release on GitHub |
+| Menu → ☕ Support ScreenTap | Open Buy Me a Coffee |
 
 The selected window's preview is drawn 1.5× larger. Clicking a margin inside the switcher or anywhere outside cancels, and that click is not passed to the app behind it. Releasing ⌥ does not close the switcher, so you can take your time.
 
@@ -105,6 +107,12 @@ An independent implementation written with Apple frameworks; it contains no thir
 Activating windows on other Spaces, in full screen or minimized may need more testing depending on the app and macOS version. Per-app exclusion rules, tab grouping and launch at login are not included.
 
 To match Accessibility windows with capture windows, ScreenTap optionally uses the private `_AXUIElementGetWindow` function, isolated in `WindowService.swift`; it falls back to `AXWindowNumber` and skips the window if both fail. Choosing ⌘Tab as the shortcut uses the private `CGSSetSymbolicHotKeyEnabled` call to turn the system app switcher off while ScreenTap runs. ScreenTap is not built for the Mac App Store.
+
+## Support
+
+If ScreenTap helps you, you can buy me a coffee. It is also in the app menu under **☕ Support ScreenTap**.
+
+[☕ Buy Me a Coffee](https://buymeacoffee.com/parkes)
 
 ## Copyright and license
 

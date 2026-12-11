@@ -119,6 +119,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         language.submenu = languages; menu.addItem(language)
         menu.addItem(.separator())
+        add(L.text("☕ 후원하기", "☕ Support ScreenTap"), #selector(openSupport)).toolTip = Self.supportURL.absoluteString
+        menu.addItem(.separator())
         add(L.text("ScreenTap 종료", "Quit ScreenTap"), #selector(quit))
         item.menu = menu
     }
@@ -150,11 +152,16 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc private func toggleAutomaticUpdates() {
         Updater.automatic.toggle(); updater.start(); rebuildMenu()
     }
+    static let supportURL = URL(string: "https://buymeacoffee.com/parkes")!
+    @objc private func openSupport() { NSWorkspace.shared.open(Self.supportURL) }
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
+        let credits = NSMutableAttributedString(string: L.text("창을 보고, 선택하고, 하던 일을 이어가세요.\n\n", "See your windows. Keep your flow.\n\n"))
+        credits.append(NSAttributedString(string: L.text("☕ 커피 한 잔으로 후원하기", "☕ Buy me a coffee"), attributes: [.link: Self.supportURL]))
+        let centered = NSMutableParagraphStyle(); centered.alignment = .center
+        credits.addAttributes([.paragraphStyle: centered, .font: NSFont.systemFont(ofSize: 11)], range: NSRange(location: 0, length: credits.length))
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "ScreenTap", .applicationVersion: appVersion,
-            .credits: NSAttributedString(string: L.text("창을 보고, 선택하고, 하던 일을 이어가세요.", "See your windows. Keep your flow."))])
+            .applicationName: "ScreenTap", .applicationVersion: appVersion, .credits: credits])
     }
     func applicationWillTerminate(_ notification: Notification) { SystemAppSwitcher.restore() }
     @objc private func quit() { dismiss(); hotkey.stop(); SystemAppSwitcher.restore(); NSApp.terminate(nil) }

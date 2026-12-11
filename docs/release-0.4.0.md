@@ -18,6 +18,9 @@ In-app updates and an English README.
 - **English README** (`README.en.md`). The app itself already follows the system
   language and can be switched under Language in the menu.
 
+- **Support ScreenTap.** A ☕ menu item and the About panel link to
+  [Buy Me a Coffee](https://buymeacoffee.com/parkes).
+
 ## Install
 
 This is the first version with the updater, so install it manually once: quit the
