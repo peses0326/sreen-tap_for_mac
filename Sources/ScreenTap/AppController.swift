@@ -9,6 +9,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let windows = WindowService()
     private let thumbnails = ThumbnailService()
     private let hotkey = HotKey()
+    private let updater = Updater()
     private var item: NSStatusItem!
     private var panel: NSPanel?
     private var view: SwitcherView?
@@ -33,6 +34,15 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var workspaceTokens: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let flag = CommandLine.arguments.firstIndex(of: "--verify-latest-release") {
+            let next = CommandLine.arguments.index(after: flag)
+            let reference = next < CommandLine.arguments.count ? URL(fileURLWithPath: CommandLine.arguments[next]) : Bundle.main.bundleURL
+            updater.verifyLatestRelease(reference: reference) { line in
+                print(line); fflush(stdout)
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            return
+        }
         if CommandLine.arguments.contains("--render-preview") {
             renderPreview()
             NSApp.terminate(nil)
@@ -40,8 +50,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         NSApp.setActivationPolicy(.accessory)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = MenuBarIcon.current.image()
+        updateStatusIcon()
         rebuildMenu()
+        updater.changed = { [weak self] in self?.rebuildMenu(); self?.updateStatusIcon() }
+        updater.start()
         tapState.shortcut = Shortcut.saved
         SystemAppSwitcher.restore()
         hotkey.handle = { [weak self] type, event in self?.filter(type, event) ?? false }
@@ -74,17 +86,33 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func rebuildMenu() {
         let menu = NSMenu()
-        func add(_ title: String, _ selector: Selector) {
+        @discardableResult func add(_ title: String, _ selector: Selector) -> NSMenuItem {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: ""); entry.target = self; menu.addItem(entry)
+            return entry
+        }
+        if let release = updater.available {
+            let headline = add(L.text("새 버전 \(release.version) 사용 가능", "ScreenTap \(release.version) is available"), #selector(installUpdate))
+            headline.image = Self.redDot
+            headline.attributedTitle = NSAttributedString(string: headline.title, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
+            let button = add(updater.installing ? L.text("업데이트 중…", "Updating…") : L.text("업데이트하기…", "Update now…"), #selector(installUpdate))
+            button.isEnabled = !updater.installing
+            let note = NSMenuItem(title: "", action: nil, keyEquivalent: ""); note.isEnabled = false
+            note.attributedTitle = NSAttributedString(string: L.text("업데이트 시 다시 권한 설정이 필요할 수 있습니다.", "You may need to allow permissions again after updating."),
+                                                      attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+            menu.addItem(note)
+            add(L.text("릴리스 노트 보기", "View release notes"), #selector(openReleaseNotes))
+            menu.addItem(.separator())
         }
         add(L.text("창 전환기 열기", "Open window switcher"), #selector(openFromMenu))
         add(L.text("설정 · 권한 / 단축키 / 메뉴 아이콘", "Settings · Permissions / Shortcut / Menu icon"), #selector(reconnect))
         add(L.text("메모리 진단 복사", "Copy memory diagnostics"), #selector(copyDiagnostics))
         add(L.text("ScreenTap 정보", "About ScreenTap"), #selector(showAbout))
+        add(L.text("업데이트 확인…", "Check for Updates…"), #selector(checkForUpdates))
+        add(L.text("자동으로 업데이트 확인", "Check for Updates Automatically"), #selector(toggleAutomaticUpdates)).state = Updater.automatic ? .on : .off
         menu.addItem(.separator())
         let language = NSMenuItem(title: L.text("언어", "Language"), action: nil, keyEquivalent: "")
         let languages = NSMenu()
-        for (code, name) in [("auto", "시스템 / System"), ("ko", "한국어"), ("en", "English")] {
+        for (code, name) in [("auto", L.text("시스템 / System", "System / 시스템")), ("ko", "한국어"), ("en", "English")] {
             let entry = NSMenuItem(title: name, action: #selector(setLanguage(_:)), keyEquivalent: "")
             entry.target = self; entry.representedObject = code; entry.state = L.language == code ? .on : .off
             languages.addItem(entry)
@@ -99,6 +127,28 @@ final class AppController: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(sender.representedObject as? String, forKey: "language")
         dismiss(); rebuildMenu()
         if permissions?.window?.isVisible == true { permissions?.close(); permissions = nil; showPermissions() }
+    }
+    private static let redDot: NSImage = {
+        let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+            NSColor.systemRed.setFill(); NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill(); return true
+        }
+        return image
+    }()
+    private func updateStatusIcon() {
+        item.button?.image = MenuBarIcon.current.image(badged: updater.available != nil)
+    }
+    @objc private func installUpdate() {
+        updater.install { [weak self] in
+            guard let self else { return }
+            self.dismiss(); self.hotkey.stop(); SystemAppSwitcher.restore()
+        }
+    }
+    @objc private func openReleaseNotes() {
+        NSWorkspace.shared.open(updater.available.flatMap { URL(string: $0.pageURL) } ?? Updater.releasesPage)
+    }
+    @objc private func checkForUpdates() { updater.check(userInitiated: true) }
+    @objc private func toggleAutomaticUpdates() {
+        Updater.automatic.toggle(); updater.start(); rebuildMenu()
     }
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
@@ -349,7 +399,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self?.refreshPermissions() ?? PermissionStatus(accessibility: false, screenRecording: false, shortcut: false)
             }
             controller.restart = { [weak self] in self?.restartForPermissions() }
-            controller.menuIconChanged = { [weak self] icon in self?.item.button?.image = icon.image() }
+            controller.menuIconChanged = { [weak self] _ in self?.updateStatusIcon() }
             controller.recordingShortcut = { [weak self] recording in
                 self?.dismiss(); self?.tapState.paused = recording; self?.updateSystemAppSwitcher()
             }
